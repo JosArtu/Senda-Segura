@@ -1,38 +1,53 @@
-import express from "express";
-const app = express();
-app.use(express.json());
+import { createApp } from './src/app.js';
+import { loadConfig } from './src/config.js';
+import { openDatabase } from './src/db.js';
 
-const { TTN_REGION = "nam1", TTN_APP_ID, TTN_API_KEY } = process.env;
-
-const COMMANDS = {
-  reboot: () => "ff10ff",
-  setInterval: (secs) => {
-    const b = Buffer.alloc(2);
-    b.writeUInt16LE(secs);
-    return "ff03" + b.toString("hex");
-  },
+const logger = {
+  info: (message) => console.log(`[${new Date().toISOString()}] ${message}`),
+  warn: (message) => console.warn(`[${new Date().toISOString()}] ${message}`),
+  error: (message) => console.error(`[${new Date().toISOString()}] ${message}`),
 };
 
-app.post("/api/downlink", async (req, res) => {
-  const { devId, command, value, confirmed = true } = req.body;
-  if (!COMMANDS[command]) return res.status(400).json({ error: "Comando no permitido" });
+const config = loadConfig();
+const db = openDatabase(config.databasePath);
+const { app, services } = createApp({ config, db, logger });
 
-  const hex = COMMANDS[command](value);
-  const url = `https://${TTN_REGION}.cloud.thethings.network/api/v3/as/applications/${TTN_APP_ID}/devices/${devId}/down/push`;
+const admin = await services.auth.ensureBootstrapAdmin(config.bootstrapAdmin);
+if (admin) logger.info(`Administrador inicial creado: ${admin.username}`);
+if (!services.ttn.configured)
+  logger.warn('TTN no configurado: no se enviarán downlinks ni acuses.');
 
-  const r = await fetch(url, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${TTN_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      downlinks: [{
-        f_port: 85,
-        frm_payload: Buffer.from(hex, "hex").toString("base64"),
-        priority: "NORMAL",
-        confirmed,
-      }],
-    }),
-  });
-  res.status(r.ok ? 202 : 502).json({ queued: r.ok, hex });
+let retentionTimer;
+if (config.retentionIntervalMinutes > 0) {
+  const runRetention = () => {
+    try {
+      const result = services.retention.run();
+      if (result.anonymizedIncidents > 0) {
+        logger.info(`Retención: ${result.anonymizedIncidents} incidentes anonimizados.`);
+      }
+    } catch (error) {
+      logger.error(`Retención fallida: ${error?.stack ?? error}`);
+    }
+  };
+  runRetention();
+  retentionTimer = setInterval(runRetention, config.retentionIntervalMinutes * 60_000);
+  retentionTimer.unref();
+}
+
+const server = app.listen(config.port, config.host, () => {
+  logger.info(`Servidor escuchando en http://${config.host}:${server.address().port}`);
 });
 
-app.listen(3000, () => console.log("Servidor escuchando en http://localhost:3000"));
+function shutdown(signal) {
+  logger.info(`${signal} recibido; cerrando el servidor.`);
+  clearInterval(retentionTimer);
+  server.close(() => {
+    db.close();
+    process.exit(0);
+  });
+  server.closeAllConnections?.();
+  setTimeout(() => process.exit(1), 10_000).unref();
+}
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));

@@ -6,7 +6,7 @@
 
 The interface uses regular product wording without prototype/demo banners. All services remain disconnected. Creating an SOS request records it in memory with a pending status; retry reports that the sending service is unavailable and never produces a receipt. Technical limitations are documented here rather than shown as demo labels throughout the app.
 
-This assignment implements the mobile navigation and screen skeleton. All profile, permission, map-download, alert, and trail-event state is held in React memory. No storage SDK, HTTP client, authentication provider, GPS, Bluetooth, SMS, map provider, or backend is connected.
+This assignment implements the mobile navigation and screen skeleton. All profile, permission, map-download, alert, and trail-event state is held in React memory. No storage SDK, HTTP client, authentication provider, GPS, Bluetooth, SMS, map provider, or backend is connected to the app. A separate backend service now exists in `backend/` (see [Backend service](#backend-service)), but the app does not call it yet.
 
 Trail events saved during the session stay on this device and are not transmitted. The offline tab no longer includes an example map package, version, or update check. Download and updates of that package are left for the backend.
 
@@ -104,40 +104,42 @@ Only category IDs, trail IDs, and opaque alert or event IDs appear in route para
 
 Routing setup follows [Expo's installation guidance](https://docs.expo.dev/router/installation/), [layout model](https://docs.expo.dev/router/basics/navigation-layouts/), and [navigation APIs](https://docs.expo.dev/router/basics/navigation/). Package versions follow the SDK 58 compatibility map and the local class project; `package-lock.json` records the installed resolution.
 
-## Planned services — not connected
+## Backend service
 
-The PDFs specify service responsibilities but do not select backend vendors or a final database. This assignment preserves those boundaries without presenting a provider choice as approved. No environment variables, API keys, or external accounts are needed to run the skeleton.
+`backend/` contains a standalone Node.js 22+/Express 5 service with SQLite (`node:sqlite`). Its API contract, payload formats, and configuration are documented in [backend/README.md](../backend/README.md). The mobile app is still not connected to it, and the beacon firmware, SMS provider, and dashboard UI remain separate deliverables.
 
 ```mermaid
 flowchart LR
-    App[Future mobile app] -->|Internet: map packages| Maps[Map/content distribution service]
-    Maps --> Sources[OpenStreetMap + validated research layers]
-    App -->|Bluetooth| Beacon[ESP32 / LoRa beacon]
-    Beacon -->|LoRa| Station[Receiving station]
-    Station --> Gateway[Gateway integration]
-    Gateway --> API[Emergency API]
-    App -.->|SMS fallback| SMS[SMS ingestion: provider TBD]
-    SMS -.-> API
-    API --> Processor[Validate / deduplicate / track incidents]
-    Processor --> DB[(Cloud database: provider TBD)]
-    Staff[Authorized ranger dashboard] <--> API
-    API --> Auth[Staff authentication and authorization]
+    App[Mobile app — not connected yet] -.->|HTTPS: POST /api/alerts| API[Express API]
+    App -.->|Bluetooth| Beacon[ESP32 / LoRa beacon]
+    Beacon -->|LoRaWAN| TTN[The Things Network]
+    TTN -->|Webhook: /api/ttn/uplink| API
+    API -->|Acknowledgment downlink| TTN
+    SMSP[SMS provider: TBD] -.->|Webhook: /api/sms/inbound| API
+    API --> Incidents[Validate / deduplicate by alert ID / incident states]
+    Incidents --> DB[(SQLite)]
+    API --> Auth[Staff sessions, roles, audit log]
+    Dashboard[Ranger dashboard — UI not built] <-->|REST + SSE stream| API
+    API --> Content[Content bundle, trail events, offline map packages]
 ```
 
-| Planned boundary             | Responsibility                                                                                             | Before implementation                                                                                                    |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Map/content distribution     | Versioned downloadable maps and validated route/safety overlays.                                           | Select a map SDK, source/distribution arrangement, package format, and update policy. The source endpoint is a proposal. |
-| Emergency API and processing | Validate input and identity, deduplicate alert IDs, persist incidents, and manage status changes.          | Agree on schemas, acknowledgment semantics, access controls, retention, and hosting/database selection.                  |
-| Beacon/station gateway       | Accept Bluetooth alerts, relay LoRa packets, and forward station receipts to backend services.             | Define packet size, authenticity/replay protection, retry and acknowledgment contracts; test physical hardware.          |
-| SMS ingestion                | Provide a fallback when cellular service is available.                                                     | Select recipient/provider and delivery evidence; accommodate iOS user-confirmed sending.                                 |
-| Ranger access/dashboard      | Authenticated incident viewing, notifications, and audited `recibida → en atención → cerrada` transitions. | Define staff roles, session management, dashboard transport, and the operational response protocol.                      |
+| ID      | Decision                                                                                                                | Reason and consequence                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ADR-010 | Node.js + Express 5 in plain ES modules, extending the existing `backend/` TTN downlink server.                         | Keeps the team's initial server and toolchain. Runs with `npm start` and no build step. `createApp()` takes injected config, database, clock, and `fetch` so tests run the real HTTP stack.                                                                                                                                                                                                                                                               |
+| ADR-011 | SQLite through `node:sqlite` with in-code migrations.                                                                   | No native add-ons or external database for the prototype. A single file is easy to back up. Moving to a hosted database needs a migration of the same schema.                                                                                                                                                                                                                                                                                             |
+| ADR-012 | The client-generated UUID is the alert's identity across channels; `confirmado` means backend persistence.              | Satisfies C11–C12: retries and LoRa/SMS/Internet copies merge into one incident. Delivery (`confirmado`) and ranger action (`recibida → en_atencion → cerrada`) stay separate. A station receipt without backend storage is not confirmation.                                                                                                                                                                                                             |
+| ADR-013 | LoRa uplinks arrive through a TTN webhook. A 40-byte binary payload with an optional HMAC, or an 11-byte short payload. | Fits LoRaWAN better than JSON. Only registered beacons are accepted, frame counters guard against replays, and an acknowledgment downlink is queued for the beacon. At data rates that cannot carry 40/48 bytes (US915 DR0), the beacon sends the 11-byte short format without phone or signature. The backend matches it to the full alert by the first 4 bytes of the UUID. The format, the grid, and hex reference vectors are in `backend/README.md`. |
+| ADR-014 | Opaque staff session tokens (hashed at rest), scrypt passwords, `ranger`/`admin` roles, and SSE for live alerts.        | Expiring and revocable sessions (C04) without a third-party identity provider. SSE delivers new alerts without reloading (FR-11) over plain HTTP. Tokens are never placed in URLs.                                                                                                                                                                                                                                                                        |
+| ADR-015 | Visitor trail reports wait for ranger moderation. Rescue-team notices publish immediately.                              | Prevents unverified reports from reaching other visitors. The app's local-only behavior is unchanged until it is connected.                                                                                                                                                                                                                                                                                                                               |
 
-A station receipt, a saved backend record, and a ranger taking action are separate events. The current app only creates pending requests; it cannot produce a confirmed outcome without a connected service. The memory-only pending list is likewise not the persistent retry queue required by the full project.
+Open decisions in the PRD still apply: hosting/TLS, SMS provider, key provisioning for `LORA_PAYLOAD_KEY`, final retention period, staff roles validated by rangers, and map package format/source.
+
+A station receipt, a saved backend record, and a ranger taking action are separate events. The current app only creates pending requests. It cannot produce a confirmed outcome until it uses the backend acknowledgment. The memory-only pending list is likewise not the persistent retry queue required by the full project.
 
 ## Extension points
 
 - Replace illustrative map rendering only after selecting the offline map SDK; keep GPS availability and package availability separate.
 - Introduce storage and transport adapters behind the session/domain boundaries when their contracts are approved. Do not convert demo success to a real receipt without verified acknowledgment.
 - Add actual permission requests and device checks per platform; the current switches never touch native permissions.
-- Implement backend and ranger UI as separate deliverables; no server-side code is hidden in the mobile routes.
+- Connect the app to the backend through a persistent queue and transport adapter: generate the alert UUID at confirmation, keep it for every retry, and show `confirmado` only from the backend acknowledgment. The ranger UI remains a separate deliverable that consumes `/api/staff/*`. No server-side code is hidden in the mobile routes.
 - Apply the source security checklist and physical-device/field acceptance metrics when real services are introduced.
