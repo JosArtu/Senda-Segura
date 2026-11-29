@@ -75,7 +75,7 @@ describe('Regresiones de la revisión', () => {
     const blocked = await send('incorrecto', 99);
     assert.equal(blocked.status, 429);
     assert.ok(Number(blocked.headers.get('retry-after')) > 0);
-    api.clock.advance(61_000);
+    // A correct secret is accepted even while that client is over the failure limit.
     assert.equal((await send(SECRET, 6)).status, 201);
   });
 

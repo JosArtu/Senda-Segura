@@ -29,8 +29,10 @@ function safeEqual(a, b) {
   return timingSafeEqual(left, right);
 }
 
-// Shared-secret check for integration webhooks (TTN, SMS provider). A client that sends
-// too many wrong secrets is refused before comparison; correct calls are never counted.
+// Shared-secret check for integration webhooks (TTN, SMS provider). A correct secret is
+// always accepted, even from a client over the failure limit, so an attacker sharing an
+// address with the provider can never block emergency traffic. Guessing is impractical
+// anyway (secrets have at least 16 characters); the limit only throttles wrong attempts.
 export function requireWebhookSecret(secret, { failures, headerName = 'x-webhook-secret' } = {}) {
   return (req, res, next) => {
     if (!secret) {
@@ -38,6 +40,8 @@ export function requireWebhookSecret(secret, { failures, headerName = 'x-webhook
         new HttpError(503, 'integracion_no_configurada', 'Esta integración no está configurada.'),
       );
     }
+    const provided = req.get(headerName);
+    if (provided && safeEqual(provided, secret)) return next();
     const wait = failures?.retryAfter(req) ?? 0;
     if (wait > 0) {
       const error = new HttpError(
@@ -48,11 +52,7 @@ export function requireWebhookSecret(secret, { failures, headerName = 'x-webhook
       error.headers = { 'Retry-After': String(wait) };
       return next(error);
     }
-    const provided = req.get(headerName);
-    if (!provided || !safeEqual(provided, secret)) {
-      failures?.record(req);
-      return next(unauthorized('Credencial de integración inválida.'));
-    }
-    next();
+    failures?.record(req);
+    next(unauthorized('Credencial de integración inválida.'));
   };
 }

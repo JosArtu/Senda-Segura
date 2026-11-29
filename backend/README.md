@@ -194,7 +194,7 @@ After storing a LoRa alert (new or repeated), the backend queues an acknowledgme
 | C11–C12 | Idempotent alert IDs, separate delivery and incident states, conflicting reuse rejected.                                    |
 | C14     | Audit log for logins, incident views, status changes, moderation, beacon commands, retention, and rejected gateway traffic. |
 
-Also included: security headers, an allowlist CORS policy, rate limits per IPv4 address or IPv6 /64 on visitor and public routes a separate limit for staff and admin routes (`RATE_LIMIT_STAFF_PER_MINUTE`), and, for the TTN and SMS webhooks, a limit on wrong secrets only (`RATE_LIMIT_WEBHOOK_FAILURES_PER_MINUTE`): valid webhook calls are never throttled, so emergency traffic from a few provider addresses is not dropped. Webhook secrets must have at least 16 characters, and generic `500` responses. TLS is expected to be terminated by the hosting platform or a reverse proxy (set `TRUST_PROXY` to the number of trusted proxy hops there, usually `1`).
+Also included: security headers, an allowlist CORS policy, rate limits per IPv4 address or IPv6 /64 on visitor and public routes a separate limit for staff and admin routes (`RATE_LIMIT_STAFF_PER_MINUTE`), and, for the TTN and SMS webhooks, a limit on wrong secrets only (`RATE_LIMIT_WEBHOOK_FAILURES_PER_MINUTE`, counted per webhook): a correct secret is always accepted, even from a client over that limit, so emergency traffic from a few provider addresses is not dropped. Webhook secrets must have at least 16 characters, and generic `500` responses. TLS is expected to be terminated by the hosting platform or a reverse proxy (set `TRUST_PROXY` to the number of trusted proxy hops there, usually `1`).
 
 ## Limitations
 

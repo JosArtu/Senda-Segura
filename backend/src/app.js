@@ -103,7 +103,12 @@ export function createApp({
       max: config.rateLimits.staffPerMinute,
       now: () => clock.now(),
     }),
-    webhookFailures: failureLimiter({
+    // One counter per webhook, so failures against one integration never affect the other.
+    ttnWebhookFailures: failureLimiter({
+      max: config.rateLimits.webhookFailuresPerMinute,
+      now: () => clock.now(),
+    }),
+    smsWebhookFailures: failureLimiter({
       max: config.rateLimits.webhookFailuresPerMinute,
       now: () => clock.now(),
     }),

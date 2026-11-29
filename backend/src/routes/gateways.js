@@ -32,7 +32,7 @@ export function gatewayRoutes({ services, clock, limiters }) {
   // header "X-Webhook-Secret" equal to TTN_WEBHOOK_SECRET.
   router.post(
     '/ttn/uplink',
-    requireWebhookSecret(config.ttn.webhookSecret, { failures: limiters.webhookFailures }),
+    requireWebhookSecret(config.ttn.webhookSecret, { failures: limiters.ttnWebhookFailures }),
     requireJson,
     async (req, res) => {
       const deviceId = req.body?.end_device_ids?.device_id;
@@ -128,7 +128,7 @@ export function gatewayRoutes({ services, clock, limiters }) {
   // Provider-agnostic inbound SMS webhook: { "from": "+523312345678", "body": "SENDA1 ..." }.
   router.post(
     '/sms/inbound',
-    requireWebhookSecret(config.sms.webhookSecret, { failures: limiters.webhookFailures }),
+    requireWebhookSecret(config.sms.webhookSecret, { failures: limiters.smsWebhookFailures }),
     requireJson,
     (req, res) => {
       let parsed;
