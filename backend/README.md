@@ -95,11 +95,11 @@ Map packages are read from `MAPS_DIR/<region>/manifest.json`, for example `{ "ve
 
 ### Staff authentication
 
-| Method | Path               | Notes                                                                                                                               |
-| ------ | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| POST   | `/api/auth/login`  | `{ username, password }` → `{ token, expiresAt, user }`. Five failures from one client address lock that username there for 15 min. |
-| POST   | `/api/auth/logout` | Revokes the current session.                                                                                                        |
-| GET    | `/api/auth/me`     | Current user and session expiry.                                                                                                    |
+| Method | Path               | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------ | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/auth/login`  | `{ username, password }` → `{ token, expiresAt, user }`. Five failures from one client address (IPv6 grouped by /64) lock that username there for 15 min. After 50 failures on one account within 15 min from any addresses, every client that has already failed for it is refused; clients without failures, such as the ranger's own device, can still sign in. Active locks are never evicted, and when the tracker is full new clients get `429 servicio_ocupado` instead of untracked attempts. |
+| POST   | `/api/auth/logout` | Revokes the current session.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| GET    | `/api/auth/me`     | Current user and session expiry.                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 Passwords are hashed with scrypt, with a minimum of 12 characters. Session tokens are random 256-bit values, and only their SHA-256 hash is stored. They expire after `SESSION_TTL_MINUTES`. Deactivating a user, changing their role, or changing their password revokes their sessions (C04).
 
@@ -194,7 +194,7 @@ After storing a LoRa alert (new or repeated), the backend queues an acknowledgme
 | C11–C12 | Idempotent alert IDs, separate delivery and incident states, conflicting reuse rejected.                                    |
 | C14     | Audit log for logins, incident views, status changes, moderation, beacon commands, retention, and rejected gateway traffic. |
 
-Also included: security headers, an allowlist CORS policy, per-IP rate limits, and generic `500` responses. TLS is expected to be terminated by the hosting platform or a reverse proxy (set `TRUST_PROXY=true` there).
+Also included: security headers, an allowlist CORS policy, per-IP rate limits, and generic `500` responses. TLS is expected to be terminated by the hosting platform or a reverse proxy (set `TRUST_PROXY` to the number of trusted proxy hops there, usually `1`).
 
 ## Limitations
 

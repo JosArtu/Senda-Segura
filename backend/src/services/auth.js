@@ -3,9 +3,14 @@ import { createHash, randomBytes } from 'node:crypto';
 import { conflict, HttpError, notFound } from '../http/errors.js';
 import { dummyVerify, hashPassword, verifyPassword } from './passwords.js';
 
+// Per client (username + address): 5 failures lock that client for 15 minutes.
 const MAX_FAILURES = 5;
 const LOCK_MS = 15 * 60_000;
-const MAX_TRACKED = 10_000;
+// Per account, across all addresses: past this many failures in the window, any client
+// that has already failed for the account is refused, so distributed guessing is bounded.
+// Clients with no failure (for example the ranger's own device) can still sign in.
+const ACCOUNT_FAILURES = 50;
+const MAX_TRACKED_CLIENTS = 50_000;
 
 const hashToken = (token) => createHash('sha256').update(token).digest('hex');
 
@@ -21,39 +26,75 @@ export function publicUser(row) {
   };
 }
 
-export function createAuth({ db, clock, audit, sessionTtlMinutes }) {
+export function createAuth({
+  db,
+  clock,
+  audit,
+  sessionTtlMinutes,
+  maxTrackedClients = MAX_TRACKED_CLIENTS,
+  accountFailureLimit = ACCOUNT_FAILURES,
+}) {
   const failures = new Map();
+  // Keyed by user id, so only existing accounts are tracked and the map stays small.
+  const accountFailures = new Map();
   const iso = () => new Date(clock.now()).toISOString();
 
   const findByUsername = db.prepare('SELECT * FROM staff_users WHERE username = ?');
   const findById = db.prepare('SELECT * FROM staff_users WHERE id = ?');
 
-  function lockedUntil(key) {
+  const expired = (entry) =>
+    entry.lockedUntil ? entry.lockedUntil <= clock.now() : entry.since + LOCK_MS <= clock.now();
+
+  function clientEntry(key) {
     const entry = failures.get(key);
-    if (!entry) return null;
-    if (entry.lockedUntil && entry.lockedUntil > clock.now()) return entry.lockedUntil;
-    if (entry.lockedUntil && entry.lockedUntil <= clock.now()) failures.delete(key);
-    return null;
-  }
-
-  // Bounded memory: drop expired locks first, then the oldest entries.
-  function prune() {
-    if (failures.size < MAX_TRACKED) return;
-    for (const [key, entry] of failures) {
-      if (entry.lockedUntil && entry.lockedUntil <= clock.now()) failures.delete(key);
-    }
-    for (const key of failures.keys()) {
-      if (failures.size < MAX_TRACKED) break;
+    if (entry && expired(entry)) {
       failures.delete(key);
+      return undefined;
+    }
+    return entry;
+  }
+
+  function accountEntry(userId) {
+    const entry = accountFailures.get(userId);
+    if (entry && entry.since + LOCK_MS <= clock.now()) {
+      accountFailures.delete(userId);
+      return undefined;
+    }
+    return entry;
+  }
+
+  // Bounded memory that never forgets an active lock: drop expired entries, then the
+  // oldest unlocked ones. Returns false when only active locks remain.
+  function makeRoom() {
+    if (failures.size < maxTrackedClients) return true;
+    for (const [key, entry] of failures) if (expired(entry)) failures.delete(key);
+    for (const [key, entry] of failures) {
+      if (failures.size < maxTrackedClients) break;
+      if (!entry.lockedUntil) failures.delete(key);
+    }
+    return failures.size < maxTrackedClients;
+  }
+
+  function registerFailure(key, entry, userId) {
+    const current = entry ?? { count: 0, lockedUntil: null, since: clock.now() };
+    current.count += 1;
+    if (current.count >= MAX_FAILURES) current.lockedUntil = clock.now() + LOCK_MS;
+    failures.set(key, current);
+    if (userId !== undefined) {
+      const account = accountEntry(userId) ?? { count: 0, since: clock.now() };
+      account.count += 1;
+      accountFailures.set(userId, account);
     }
   }
 
-  function registerFailure(key) {
-    if (!failures.has(key)) prune();
-    const entry = failures.get(key) ?? { count: 0, lockedUntil: null };
-    entry.count += 1;
-    if (entry.count >= MAX_FAILURES) entry.lockedUntil = clock.now() + LOCK_MS;
-    failures.set(key, entry);
+  function lockedError(until, code = 'cuenta_bloqueada') {
+    const error = new HttpError(
+      429,
+      code,
+      'Demasiados intentos fallidos. Intenta de nuevo más tarde.',
+    );
+    error.headers = { 'Retry-After': String(Math.max(1, Math.ceil((until - clock.now()) / 1000))) };
+    return error;
   }
 
   async function createUser({ username, displayName, password, role }, actorId = null) {
@@ -87,25 +128,24 @@ export function createAuth({ db, clock, audit, sessionTtlMinutes }) {
     },
 
     // Failures are counted per username and client address, so failed attempts from one
-    // address cannot lock a ranger out of the dashboard from everywhere else.
+    // address cannot lock a ranger out of the dashboard from everywhere else. An account-wide
+    // counter bounds guessing spread over many addresses.
     async login(username, password, { clientId = 'desconocido' } = {}) {
       const key = `${username.toLowerCase()}|${clientId}`;
-      const locked = lockedUntil(key);
-      if (locked) {
-        const error = new HttpError(
-          429,
-          'cuenta_bloqueada',
-          'Demasiados intentos fallidos. Intenta de nuevo más tarde.',
-        );
-        error.headers = { 'Retry-After': String(Math.ceil((locked - clock.now()) / 1000)) };
-        throw error;
-      }
+      const entry = clientEntry(key);
+      if (entry?.lockedUntil) throw lockedError(entry.lockedUntil);
       const user = findByUsername.get(username);
+      const account = user ? accountEntry(user.id) : undefined;
+      if (entry && account && account.count >= accountFailureLimit) {
+        throw lockedError(account.since + LOCK_MS);
+      }
+      // Fail closed: an attempt that could not be counted is not allowed.
+      if (!entry && !makeRoom()) throw lockedError(clock.now() + 60_000, 'servicio_ocupado');
       const valid = user
         ? await verifyPassword(password, user.password_hash)
         : await dummyVerify(password);
       if (!valid || !user.active) {
-        registerFailure(key);
+        registerFailure(key, entry, user?.id);
         audit.record('auth.login_failed', { staffId: user?.id ?? null });
         throw new HttpError(401, 'credenciales_invalidas', 'Usuario o contraseña incorrectos.');
       }

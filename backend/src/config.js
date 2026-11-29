@@ -35,7 +35,12 @@ export function loadConfig(env = process.env) {
     host: env.HOST ?? '0.0.0.0',
     databasePath: env.DATABASE_PATH ?? './data/senda-segura.db',
     mapsDir: env.MAPS_DIR ?? './maps',
-    trustProxy: env.TRUST_PROXY === 'true',
+    // Number of trusted reverse-proxy hops for X-Forwarded-For. "true" means one hop;
+    // never "trust all", which would let any client choose its own address.
+    trustProxy:
+      env.TRUST_PROXY === 'true'
+        ? 1
+        : integer(env.TRUST_PROXY === 'false' ? '0' : env.TRUST_PROXY, 0, { min: 0, max: 10 }),
     corsOrigins: list(env.CORS_ORIGINS),
     logRequests: env.LOG_REQUESTS !== 'false',
 
