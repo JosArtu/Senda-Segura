@@ -95,11 +95,11 @@ Map packages are read from `MAPS_DIR/<region>/manifest.json`, for example `{ "ve
 
 ### Staff authentication
 
-| Method | Path               | Notes                                                                                   |
-| ------ | ------------------ | --------------------------------------------------------------------------------------- |
-| POST   | `/api/auth/login`  | `{ username, password }` → `{ token, expiresAt, user }`. Five failures lock for 15 min. |
-| POST   | `/api/auth/logout` | Revokes the current session.                                                            |
-| GET    | `/api/auth/me`     | Current user and session expiry.                                                        |
+| Method | Path               | Notes                                                                                                                               |
+| ------ | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/auth/login`  | `{ username, password }` → `{ token, expiresAt, user }`. Five failures from one client address lock that username there for 15 min. |
+| POST   | `/api/auth/logout` | Revokes the current session.                                                                                                        |
+| GET    | `/api/auth/me`     | Current user and session expiry.                                                                                                    |
 
 Passwords are hashed with scrypt, with a minimum of 12 characters. Session tokens are random 256-bit values, and only their SHA-256 hash is stored. They expire after `SESSION_TTL_MINUTES`. Deactivating a user, changing their role, or changing their password revokes their sessions (C04).
 
@@ -171,7 +171,7 @@ The signature is required when `LORA_PAYLOAD_KEY` is set. LoRaWAN already authen
 - **Grid:** `step = round((value − min) / (max − min) × 65534)`, with latitude 20.50 to 20.83 and longitude −103.77 to −103.37. The grid is fixed by the format, not by `SERVICE_AREA_*`. Each step is under 0.7 m, and the error after rounding is under 0.5 m. A position outside the grid must be sent as "no fix", or in the full format.
 - **Not carried:** name, phone, and the signature. LoRaWAN frame authentication and the frame-counter check still apply. When `LORA_PAYLOAD_KEY` is set, short alerts are rejected (`403`, audited as `formato_corto_sin_firma`) unless `LORA_ALLOW_UNSIGNED_SHORT=true` accepts them explicitly. That choice trades end-to-end authenticity for coverage at the slowest data rate.
 - **Time:** the creation time is TTN's reception time minus the age. The backend clock is used when TTN's time is missing, more than an hour old, or in the future.
-- **Matching the alert:** the backend looks for an incident whose UUID starts with the short ID, with the same category, received in the last 24 hours. If none exists, it creates a provisional incident with the ID `<short ID>-0000-8000-8000-000000000000` (a version 8 UUID, never produced by the app) and `partialId: true`. When the full alert arrives later through any channel, the provisional incident takes its real UUID and keeps its receipts and history. `GET /api/alerts/<full UUID>` already reports `confirmado` while only the short version has been received.
+- **Matching the alert:** the backend looks for an incident whose UUID starts with the short ID, with the same category, received in the last 24 hours. If none exists, it creates a provisional incident with the ID `<short ID>-0000-8000-8000-000000000000` (a version 8 UUID, never produced by the app) and `partialId: true`. When the full alert arrives later through any channel, the provisional incident takes its real UUID and keeps its receipts and history. Each adoption is audited (`incident.adopt_partial`), because a 4-byte prefix is a weaker proof of identity than the full UUID. `GET /api/alerts/<full UUID>` already reports `confirmado` while only the short version has been received.
 - **Reference vectors** (also checked in `test/shortFormat.test.js`), for alert `1b4e28ba-2fa1-4d3b-9c2e-0a1b2c3d4e5f`:
   - `injury` at 20.6512, −103.5436, 8 m, sent 3 minutes after creation: `11 1b4e28ba 754a 90e4 08 03`.
   - `lost` without GPS, sent immediately: `16 1b4e28ba ffff ffff ff 00`.

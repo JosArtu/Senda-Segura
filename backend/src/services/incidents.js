@@ -42,7 +42,7 @@ export function streamPayload(row) {
   return summary(row);
 }
 
-export function createIncidents({ db, clock, events, serviceArea }) {
+export function createIncidents({ db, clock, events, audit, serviceArea }) {
   const iso = () => new Date(clock.now()).toISOString();
   const getRow = db.prepare('SELECT * FROM incidents WHERE id = ?');
 
@@ -135,6 +135,13 @@ export function createIncidents({ db, clock, events, serviceArea }) {
     db.prepare(
       `UPDATE audit_log SET target_id = ? WHERE target_type = 'incident' AND target_id = ?`,
     ).run(alert.id, partialId);
+    // The 4-byte prefix is a weaker proof than the full UUID, so every adoption is audited
+    // for rangers to review if the merged contact data looks wrong.
+    audit?.record('incident.adopt_partial', {
+      targetType: 'incident',
+      targetId: alert.id,
+      detail: { from: partialId },
+    });
     return getRow.get(alert.id);
   }
 

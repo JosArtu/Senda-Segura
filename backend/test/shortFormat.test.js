@@ -251,6 +251,11 @@ describe('Formato corto LoRa (webhook de TTN)', () => {
       .prepare('SELECT COUNT(*) AS n FROM incident_history WHERE incident_id = ?')
       .get(alert.id);
     assert.equal(history.n, 1);
+    const adoption = api.db
+      .prepare(`SELECT target_id, detail FROM audit_log WHERE action = 'incident.adopt_partial'`)
+      .get();
+    assert.equal(adoption.target_id, alert.id);
+    assert.match(adoption.detail, new RegExp(partialId));
     assert.equal(api.db.prepare('SELECT COUNT(*) AS n FROM incidents').get().n, 1);
   });
 

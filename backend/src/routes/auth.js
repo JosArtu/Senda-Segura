@@ -12,7 +12,7 @@ export function authRoutes({ services, limiters }) {
     const username = v.string('username', { required: true, max: 64 });
     const password = v.string('password', { required: true, max: 200, trim: false });
     v.assert();
-    const session = await services.auth.login(username, password);
+    const session = await services.auth.login(username, password, { clientId: req.ip });
     res.json(session);
   });
 

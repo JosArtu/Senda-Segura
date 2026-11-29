@@ -5,6 +5,7 @@ import { dummyVerify, hashPassword, verifyPassword } from './passwords.js';
 
 const MAX_FAILURES = 5;
 const LOCK_MS = 15 * 60_000;
+const MAX_TRACKED = 10_000;
 
 const hashToken = (token) => createHash('sha256').update(token).digest('hex');
 
@@ -35,7 +36,20 @@ export function createAuth({ db, clock, audit, sessionTtlMinutes }) {
     return null;
   }
 
+  // Bounded memory: drop expired locks first, then the oldest entries.
+  function prune() {
+    if (failures.size < MAX_TRACKED) return;
+    for (const [key, entry] of failures) {
+      if (entry.lockedUntil && entry.lockedUntil <= clock.now()) failures.delete(key);
+    }
+    for (const key of failures.keys()) {
+      if (failures.size < MAX_TRACKED) break;
+      failures.delete(key);
+    }
+  }
+
   function registerFailure(key) {
+    if (!failures.has(key)) prune();
     const entry = failures.get(key) ?? { count: 0, lockedUntil: null };
     entry.count += 1;
     if (entry.count >= MAX_FAILURES) entry.lockedUntil = clock.now() + LOCK_MS;
@@ -72,8 +86,10 @@ export function createAuth({ db, clock, audit, sessionTtlMinutes }) {
       return createUser({ username, password, displayName, role: 'admin' });
     },
 
-    async login(username, password) {
-      const key = username.toLowerCase();
+    // Failures are counted per username and client address, so failed attempts from one
+    // address cannot lock a ranger out of the dashboard from everywhere else.
+    async login(username, password, { clientId = 'desconocido' } = {}) {
+      const key = `${username.toLowerCase()}|${clientId}`;
       const locked = lockedUntil(key);
       if (locked) {
         const error = new HttpError(

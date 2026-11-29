@@ -24,7 +24,13 @@ export function createServices({ config, db, clock, fetchImpl }) {
   const events = createEventBus();
   const audit = createAudit({ db, clock });
   const auth = createAuth({ db, clock, audit, sessionTtlMinutes: config.sessionTtlMinutes });
-  const incidents = createIncidents({ db, clock, events, serviceArea: config.serviceArea });
+  const incidents = createIncidents({
+    db,
+    clock,
+    events,
+    audit,
+    serviceArea: config.serviceArea,
+  });
   const trailEvents = createTrailEvents({ db, clock, events });
   const beacons = createBeacons({ db, clock });
   const offlineMaps = createOfflineMaps({ mapsDir: config.mapsDir });

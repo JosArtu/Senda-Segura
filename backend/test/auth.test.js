@@ -58,6 +58,26 @@ describe('Autenticación del personal', () => {
     assert.equal(unlocked.status, 200);
   });
 
+  it('el bloqueo desde una dirección no impide entrar desde otra', async () => {
+    const { auth } = api.services;
+    for (let i = 0; i < 5; i += 1) {
+      await assert.rejects(
+        auth.login(RANGER.username, 'incorrecta-123456', { clientId: '203.0.113.9' }),
+        { status: 401 },
+      );
+    }
+    await assert.rejects(
+      auth.login(RANGER.username, RANGER.password, { clientId: '203.0.113.9' }),
+      {
+        status: 429,
+      },
+    );
+    const session = await auth.login(RANGER.username, RANGER.password, {
+      clientId: '198.51.100.4',
+    });
+    assert.ok(session.token);
+  });
+
   it('exige token y rechaza tokens inválidos', async () => {
     const none = await api.request('GET', '/api/staff/incidents');
     assert.equal(none.status, 401);
