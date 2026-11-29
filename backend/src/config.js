@@ -53,6 +53,12 @@ export function loadConfig(env = process.env) {
       reportsPerMinute: integer(env.RATE_LIMIT_REPORTS_PER_MINUTE, 10, { min: 1 }),
       loginPerMinute: integer(env.RATE_LIMIT_LOGIN_PER_MINUTE, 10, { min: 1 }),
       publicPerMinute: integer(env.RATE_LIMIT_PUBLIC_PER_MINUTE, 120, { min: 1 }),
+      // Authenticated dashboard and admin traffic; generous, it only bounds abuse.
+      staffPerMinute: integer(env.RATE_LIMIT_STAFF_PER_MINUTE, 300, { min: 1 }),
+      // Wrong webhook secrets per client. Valid webhook calls are never throttled.
+      webhookFailuresPerMinute: integer(env.RATE_LIMIT_WEBHOOK_FAILURES_PER_MINUTE, 10, {
+        min: 1,
+      }),
     },
 
     // Approximate bounding box of Bosque La Primavera. Alerts outside it are accepted
@@ -93,6 +99,14 @@ export function loadConfig(env = process.env) {
     },
   };
 
+  for (const [name, value] of [
+    ['TTN_WEBHOOK_SECRET', config.ttn.webhookSecret],
+    ['SMS_WEBHOOK_SECRET', config.sms.webhookSecret],
+  ]) {
+    if (value !== undefined && value.length < 16) {
+      throw new Error(`${name} debe tener al menos 16 caracteres.`);
+    }
+  }
   // The region becomes part of the TTN host name that receives the API key.
   if (!/^[a-z0-9]{2,12}$/.test(config.ttn.region)) {
     throw new Error('TTN_REGION debe ser un identificador de clúster de TTN, por ejemplo nam1.');

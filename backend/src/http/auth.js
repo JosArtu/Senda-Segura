@@ -29,16 +29,28 @@ function safeEqual(a, b) {
   return timingSafeEqual(left, right);
 }
 
-// Shared-secret check for integration webhooks (TTN, SMS provider).
-export function requireWebhookSecret(secret, headerName = 'x-webhook-secret') {
+// Shared-secret check for integration webhooks (TTN, SMS provider). A client that sends
+// too many wrong secrets is refused before comparison; correct calls are never counted.
+export function requireWebhookSecret(secret, { failures, headerName = 'x-webhook-secret' } = {}) {
   return (req, res, next) => {
     if (!secret) {
       return next(
         new HttpError(503, 'integracion_no_configurada', 'Esta integración no está configurada.'),
       );
     }
+    const wait = failures?.retryAfter(req) ?? 0;
+    if (wait > 0) {
+      const error = new HttpError(
+        429,
+        'demasiados_intentos',
+        'Demasiadas credenciales inválidas. Intenta más tarde.',
+      );
+      error.headers = { 'Retry-After': String(wait) };
+      return next(error);
+    }
     const provided = req.get(headerName);
     if (!provided || !safeEqual(provided, secret)) {
+      failures?.record(req);
       return next(unauthorized('Credencial de integración inválida.'));
     }
     next();

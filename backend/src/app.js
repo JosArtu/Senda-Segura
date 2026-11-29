@@ -1,7 +1,13 @@
 import express from 'express';
 
 import { errorHandler, notFoundHandler } from './http/errors.js';
-import { cors, rateLimit, requestLogger, securityHeaders } from './http/middleware.js';
+import {
+  cors,
+  failureLimiter,
+  rateLimit,
+  requestLogger,
+  securityHeaders,
+} from './http/middleware.js';
 import { adminRoutes, legacyDownlinkRoute } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
 import { gatewayRoutes } from './routes/gateways.js';
@@ -92,6 +98,15 @@ export function createApp({
       max: config.rateLimits.publicPerMinute,
       now: () => clock.now(),
     }),
+    staff: rateLimit({
+      keyPrefix: 'staff',
+      max: config.rateLimits.staffPerMinute,
+      now: () => clock.now(),
+    }),
+    webhookFailures: failureLimiter({
+      max: config.rateLimits.webhookFailuresPerMinute,
+      now: () => clock.now(),
+    }),
   };
 
   if (config.logRequests) app.use(requestLogger(logger));
@@ -103,6 +118,12 @@ export function createApp({
   app.use(express.json({ limit: '16kb' }));
 
   const context = { services, limiters, clock, startedAt: clock.now(), heartbeatMs };
+  // Each route group has its own limiter. The TTN and SMS webhooks only limit wrong secrets,
+  // so emergency traffic from the few provider addresses is never dropped.
+  app.use(
+    ['/api/staff', '/api/admin', '/api/downlink', '/api/auth/me', '/api/auth/logout'],
+    limiters.staff,
+  );
   app.use('/api', publicRoutes(context));
   app.use('/api', visitorRoutes(context));
   app.use('/api', gatewayRoutes(context));

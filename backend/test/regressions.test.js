@@ -59,6 +59,40 @@ describe('Regresiones de la revisión', () => {
     assert.equal((await api.request('GET', '/api/trails')).status, 429);
   });
 
+  it('limita solo los secretos de webhook incorrectos', async () => {
+    api = await startServer({
+      env: { TTN_WEBHOOK_SECRET: SECRET, RATE_LIMIT_WEBHOOK_FAILURES_PER_MINUTE: '3' },
+    });
+    api.services.beacons.register({ deviceId: DEVICE, name: 'Baliza norte' });
+    const send = (secret, fCnt) =>
+      api.request('POST', '/api/ttn/uplink', {
+        headers: { 'X-Webhook-Secret': secret },
+        body: uplink(sampleAlert(api.clock), fCnt),
+      });
+    // Valid calls are never counted.
+    for (let i = 1; i <= 5; i += 1) assert.equal((await send(SECRET, i)).status, 201);
+    for (let i = 0; i < 3; i += 1) assert.equal((await send('incorrecto', 99)).status, 401);
+    const blocked = await send('incorrecto', 99);
+    assert.equal(blocked.status, 429);
+    assert.ok(Number(blocked.headers.get('retry-after')) > 0);
+    api.clock.advance(61_000);
+    assert.equal((await send(SECRET, 6)).status, 201);
+  });
+
+  it('las rutas del panel tienen su propio límite', async () => {
+    api = await startServer({ env: { RATE_LIMIT_STAFF_PER_MINUTE: '2' } });
+    await api.createStaff(RANGER, 'ranger');
+    const token = await api.login(RANGER);
+    assert.equal((await api.request('GET', '/api/staff/incidents', { token })).status, 200);
+    assert.equal((await api.request('GET', '/api/auth/me', { token })).status, 200);
+    assert.equal((await api.request('GET', '/api/staff/incidents', { token })).status, 429);
+    // Visitor alerts are unaffected by the staff limit.
+    assert.equal(
+      (await api.request('POST', '/api/alerts', { body: sampleAlert(api.clock) })).status,
+      201,
+    );
+  });
+
   it('rechaza identificadores provisionales fuera del formato corto', async () => {
     api = await startServer({ env: { SMS_WEBHOOK_SECRET: SECRET } });
     const id = partialIdFor('1b4e28ba');
@@ -146,6 +180,12 @@ describe('Configuración y errores', () => {
   it('rechaza una región de TTN que no es un identificador de clúster', () => {
     assert.equal(loadConfig({ TTN_REGION: 'eu1' }).ttn.region, 'eu1');
     assert.throws(() => loadConfig({ TTN_REGION: 'evil.example/#' }), /TTN_REGION/);
+  });
+
+  it('exige secretos de webhook de al menos 16 caracteres', () => {
+    assert.throws(() => loadConfig({ TTN_WEBHOOK_SECRET: 'corto' }), /TTN_WEBHOOK_SECRET/);
+    assert.throws(() => loadConfig({ SMS_WEBHOOK_SECRET: '123' }), /SMS_WEBHOOK_SECRET/);
+    assert.ok(loadConfig({ TTN_WEBHOOK_SECRET: 'x'.repeat(16) }));
   });
 
   it('cierra la conexión si el error ocurre tras iniciar la respuesta', () => {

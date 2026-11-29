@@ -14,7 +14,7 @@ import {
 import { parseSmsAlert, SmsFormatError } from '../services/smsParser.js';
 
 // Integrations from the receiving infrastructure into the emergency API.
-export function gatewayRoutes({ services, clock }) {
+export function gatewayRoutes({ services, clock, limiters }) {
   const router = Router();
   const { config, incidents, beacons, audit, ttn } = services;
 
@@ -32,7 +32,7 @@ export function gatewayRoutes({ services, clock }) {
   // header "X-Webhook-Secret" equal to TTN_WEBHOOK_SECRET.
   router.post(
     '/ttn/uplink',
-    requireWebhookSecret(config.ttn.webhookSecret),
+    requireWebhookSecret(config.ttn.webhookSecret, { failures: limiters.webhookFailures }),
     requireJson,
     async (req, res) => {
       const deviceId = req.body?.end_device_ids?.device_id;
@@ -128,7 +128,7 @@ export function gatewayRoutes({ services, clock }) {
   // Provider-agnostic inbound SMS webhook: { "from": "+523312345678", "body": "SENDA1 ..." }.
   router.post(
     '/sms/inbound',
-    requireWebhookSecret(config.sms.webhookSecret),
+    requireWebhookSecret(config.sms.webhookSecret, { failures: limiters.webhookFailures }),
     requireJson,
     (req, res) => {
       let parsed;

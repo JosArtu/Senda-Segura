@@ -79,6 +79,36 @@ export function rateLimit({ windowMs = 60_000, max, keyPrefix, now = () => Date.
   };
 }
 
+// Counts failed attempts (for example wrong webhook secrets) per client in a fixed window.
+// Only failures are counted, so legitimate traffic is never throttled by this limiter.
+export function failureLimiter({ windowMs = 60_000, max, now = () => Date.now() }) {
+  const hits = new Map();
+  let lastSweep = now();
+  const entryFor = (req) => {
+    const current = now();
+    if (current - lastSweep > windowMs) {
+      for (const [key, entry] of hits) if (entry.resetAt <= current) hits.delete(key);
+      lastSweep = current;
+    }
+    const key = clientBucket(req.ip);
+    const entry = hits.get(key);
+    return { key, entry: entry && entry.resetAt > current ? entry : undefined, current };
+  };
+  return {
+    // Seconds until the client may try again, or 0 when it is not blocked.
+    retryAfter(req) {
+      const { entry, current } = entryFor(req);
+      return entry && entry.count >= max ? Math.ceil((entry.resetAt - current) / 1000) : 0;
+    },
+    record(req) {
+      const { key, entry, current } = entryFor(req);
+      const next = entry ?? { count: 0, resetAt: current + windowMs };
+      next.count += 1;
+      hits.set(key, next);
+    },
+  };
+}
+
 export function requireJson(req, res, next) {
   if (['POST', 'PATCH', 'PUT'].includes(req.method) && !req.is('application/json')) {
     return next(new HttpError(415, 'tipo_no_soportado', 'Usa Content-Type: application/json.'));
