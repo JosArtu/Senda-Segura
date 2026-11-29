@@ -1,7 +1,7 @@
 import { Router } from 'express';
 
 import { INCIDENT_STATUSES, TRAIL_EVENT_STATUSES } from '../catalog.js';
-import { requireStaff } from '../http/auth.js';
+import { bearerToken, requireStaff } from '../http/auth.js';
 import { badRequest, notFound } from '../http/errors.js';
 import { requireJson } from '../http/middleware.js';
 import { isUuid, Validator } from '../http/validation.js';
@@ -60,17 +60,27 @@ export function staffRoutes({ services, heartbeatMs, clock }) {
     res.write('retry: 5000\n\n');
     send('ready', { user: req.staff.username });
 
-    const unsubscribe = events.subscribe(({ type, data }) => send(type, data));
-    const token = req.get('authorization').slice('Bearer '.length).trim();
+    // The session is checked before every event and on each heartbeat, so a revoked or
+    // expired session stops receiving incidents immediately.
+    const token = bearerToken(req);
+    let open = true;
+    const stillValid = () => {
+      if (!open) return false;
+      if (auth.authenticate(token)) return true;
+      open = false;
+      send('session-expired', {});
+      res.end();
+      return false;
+    };
+    const unsubscribe = events.subscribe(({ type, data }) => {
+      if (stillValid()) send(type, data);
+    });
     const heartbeat = setInterval(() => {
-      if (!auth.authenticate(token)) {
-        send('session-expired', {});
-        return res.end();
-      }
-      res.write(': ping\n\n');
+      if (stillValid()) res.write(': ping\n\n');
     }, heartbeatMs);
     heartbeat.unref?.();
     res.on('close', () => {
+      open = false;
       clearInterval(heartbeat);
       unsubscribe();
     });

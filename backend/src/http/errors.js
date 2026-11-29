@@ -24,6 +24,14 @@ export function notFoundHandler(req, res) {
 // Express 5 forwards rejected promises here. Internal details are never sent to clients.
 export function errorHandler(logger) {
   return (error, req, res, next) => {
+    // A failure after the response started (a download or event stream) cannot become a JSON
+    // error; log it and close the connection.
+    if (res.headersSent) {
+      logger.error(
+        `Error tras iniciar la respuesta en ${req.method} ${req.originalUrl.split('?')[0]}: ${error?.message ?? error}`,
+      );
+      return res.destroy();
+    }
     if (error instanceof HttpError) {
       const body = { error: { code: error.code, message: error.message } };
       if (error.details) body.error.details = error.details;

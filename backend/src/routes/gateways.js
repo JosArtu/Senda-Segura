@@ -104,6 +104,7 @@ export function gatewayRoutes({ services, clock }) {
         channel: 'lora',
         beaconId: deviceId,
         frameCounter,
+        short,
       });
       beacons.markSeen(deviceId, frameCounter);
 

@@ -163,6 +163,13 @@ export function createIncidents({ db, clock, events, audit, serviceArea }) {
     // Idempotent on the client-generated alert ID (C12): retries and repeated receipts
     // through other channels add a receipt but never a second incident.
     ingest(alert, transport) {
+      // Placeholder ids are created by the backend for short LoRa alerts only. Accepting them
+      // from other channels would merge into a placeholder without the audited adoption.
+      if (isPartialId(alert.id) && !transport.short) {
+        throw badRequest('Identificador de alerta inválido.', [
+          { field: 'id', message: 'Usa el UUID generado por la app.' },
+        ]);
+      }
       const now = iso();
       const result = transaction(db, () => {
         const existing = getRow.get(alert.id) ?? adoptPartial(alert);

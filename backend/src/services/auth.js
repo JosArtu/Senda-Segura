@@ -11,6 +11,9 @@ const LOCK_MS = 15 * 60_000;
 // Clients with no failure (for example the ranger's own device) can still sign in.
 const ACCOUNT_FAILURES = 50;
 const MAX_TRACKED_CLIENTS = 50_000;
+// One client may hold at most this many username entries, so trying many invented
+// usernames cannot fill the tracker and push out everyone else.
+const MAX_ENTRIES_PER_CLIENT = 20;
 
 const hashToken = (token) => createHash('sha256').update(token).digest('hex');
 
@@ -33,8 +36,10 @@ export function createAuth({
   sessionTtlMinutes,
   maxTrackedClients = MAX_TRACKED_CLIENTS,
   accountFailureLimit = ACCOUNT_FAILURES,
+  maxEntriesPerClient = MAX_ENTRIES_PER_CLIENT,
 }) {
   const failures = new Map();
+  const entriesPerClient = new Map();
   // Keyed by user id, so only existing accounts are tracked and the map stays small.
   const accountFailures = new Map();
   const iso = () => new Date(clock.now()).toISOString();
@@ -42,13 +47,29 @@ export function createAuth({
   const findByUsername = db.prepare('SELECT * FROM staff_users WHERE username = ?');
   const findById = db.prepare('SELECT * FROM staff_users WHERE id = ?');
 
+  function track(key, entry) {
+    if (!failures.has(key)) {
+      entriesPerClient.set(entry.clientId, (entriesPerClient.get(entry.clientId) ?? 0) + 1);
+    }
+    failures.set(key, entry);
+  }
+
+  function forget(key) {
+    const entry = failures.get(key);
+    if (!entry) return;
+    failures.delete(key);
+    const remaining = (entriesPerClient.get(entry.clientId) ?? 1) - 1;
+    if (remaining > 0) entriesPerClient.set(entry.clientId, remaining);
+    else entriesPerClient.delete(entry.clientId);
+  }
+
   const expired = (entry) =>
     entry.lockedUntil ? entry.lockedUntil <= clock.now() : entry.since + LOCK_MS <= clock.now();
 
   function clientEntry(key) {
     const entry = failures.get(key);
     if (entry && expired(entry)) {
-      failures.delete(key);
+      forget(key);
       return undefined;
     }
     return entry;
@@ -67,24 +88,28 @@ export function createAuth({
   // oldest unlocked ones. Returns false when only active locks remain.
   function makeRoom() {
     if (failures.size < maxTrackedClients) return true;
-    for (const [key, entry] of failures) if (expired(entry)) failures.delete(key);
+    for (const [key, entry] of failures) if (expired(entry)) forget(key);
     for (const [key, entry] of failures) {
       if (failures.size < maxTrackedClients) break;
-      if (!entry.lockedUntil) failures.delete(key);
+      if (!entry.lockedUntil) forget(key);
     }
     return failures.size < maxTrackedClients;
   }
 
-  function registerFailure(key, entry, userId) {
-    const current = entry ?? { count: 0, lockedUntil: null, since: clock.now() };
+  // Counted before the password check, which is asynchronous: concurrent attempts from one
+  // client each see the previous ones, so a burst cannot slip past the limit. A successful
+  // login clears the entry.
+  function registerAttempt(key, clientId, entry) {
+    const current = entry ?? { count: 0, lockedUntil: null, since: clock.now(), clientId };
     current.count += 1;
     if (current.count >= MAX_FAILURES) current.lockedUntil = clock.now() + LOCK_MS;
-    failures.set(key, current);
-    if (userId !== undefined) {
-      const account = accountEntry(userId) ?? { count: 0, since: clock.now() };
-      account.count += 1;
-      accountFailures.set(userId, account);
-    }
+    track(key, current);
+  }
+
+  function registerAccountFailure(userId) {
+    const account = accountEntry(userId) ?? { count: 0, since: clock.now() };
+    account.count += 1;
+    accountFailures.set(userId, account);
   }
 
   function lockedError(until, code = 'cuenta_bloqueada') {
@@ -139,17 +164,22 @@ export function createAuth({
       if (entry && account && account.count >= accountFailureLimit) {
         throw lockedError(account.since + LOCK_MS);
       }
-      // Fail closed: an attempt that could not be counted is not allowed.
+      if (!entry && (entriesPerClient.get(clientId) ?? 0) >= maxEntriesPerClient) {
+        throw lockedError(clock.now() + LOCK_MS, 'demasiados_intentos');
+      }
+      // Fail closed: an attempt that could not be counted is not allowed. With the per-client
+      // cap and the /64 rate limit this needs thousands of distinct networks.
       if (!entry && !makeRoom()) throw lockedError(clock.now() + 60_000, 'servicio_ocupado');
+      registerAttempt(key, clientId, entry);
       const valid = user
         ? await verifyPassword(password, user.password_hash)
         : await dummyVerify(password);
       if (!valid || !user.active) {
-        registerFailure(key, entry, user?.id);
+        if (user) registerAccountFailure(user.id);
         audit.record('auth.login_failed', { staffId: user?.id ?? null });
         throw new HttpError(401, 'credenciales_invalidas', 'Usuario o contraseña incorrectos.');
       }
-      failures.delete(key);
+      forget(key);
       const token = randomBytes(32).toString('base64url');
       const now = clock.now();
       const expiresAt = new Date(now + sessionTtlMinutes * 60_000).toISOString();

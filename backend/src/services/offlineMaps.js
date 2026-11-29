@@ -6,6 +6,8 @@ import { basename, join, resolve, sep } from 'node:path';
 import { notFound } from '../http/errors.js';
 
 export const REGION_PATTERN = /^[a-z0-9-]{1,40}$/;
+// Plain file name (no path, no leading dot) that is also safe in Content-Disposition.
+const FILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
 // Map packages live in <mapsDir>/<region>/manifest.json plus the package file it names:
 //   { "version": "2026.11.1", "file": "la-primavera.pmtiles", "format": "pmtiles",
@@ -29,9 +31,7 @@ export function createOfflineMaps({ mapsDir }) {
     if (
       typeof manifest.version !== 'string' ||
       typeof manifest.file !== 'string' ||
-      manifest.file !== basename(manifest.file) ||
-      manifest.file.includes('\\') ||
-      manifest.file.startsWith('.') ||
+      !FILE_PATTERN.test(manifest.file) ||
       manifest.file === 'manifest.json'
     ) {
       throw notFound('El paquete de mapa no está disponible.');

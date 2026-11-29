@@ -1,3 +1,4 @@
+import { clientBucket } from './clientAddress.js';
 import { HttpError } from './errors.js';
 
 export function securityHeaders(req, res, next) {
@@ -45,7 +46,8 @@ export function requestLogger(logger) {
   };
 }
 
-// Fixed-window limiter kept in memory; adequate for a single-instance prototype.
+// Fixed-window limiter kept in memory; adequate for a single-instance prototype. Keyed by
+// IPv4 address or IPv6 /64 so one IPv6 client cannot multiply its allowance.
 export function rateLimit({ windowMs = 60_000, max, keyPrefix, now = () => Date.now() }) {
   const hits = new Map();
   let lastSweep = now();
@@ -55,7 +57,7 @@ export function rateLimit({ windowMs = 60_000, max, keyPrefix, now = () => Date.
       for (const [key, entry] of hits) if (entry.resetAt <= current) hits.delete(key);
       lastSweep = current;
     }
-    const key = `${keyPrefix}:${req.ip}`;
+    const key = `${keyPrefix}:${clientBucket(req.ip)}`;
     let entry = hits.get(key);
     if (!entry || entry.resetAt <= current) {
       entry = { count: 0, resetAt: current + windowMs };

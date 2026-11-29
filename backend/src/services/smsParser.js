@@ -5,6 +5,8 @@
 // Example: "SENDA1 1b4e28ba-2fa1-4d3b-9c2e-0a1b2c3d4e5f injury 20.6512,-103.5436,8 1764300000"
 // The sender number becomes the visitor phone. SMS is not end-to-end encrypted.
 
+import { PHONE_PATTERN } from '../http/validation.js';
+
 const PATTERN =
   /^SENDA1\s+(\S+)\s+(\S+)\s+(SINGPS|(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)(?:,(\d{1,5}(?:\.\d+)?))?)\s+(\d{9,11})\s*$/i;
 
@@ -23,7 +25,9 @@ export function parseSmsAlert(text, from) {
           longitude: Number(lon),
           accuracyMeters: accuracy === undefined ? null : Number(accuracy),
         };
-  const phone = typeof from === 'string' ? from.replace(/[\s().-]/g, '') : undefined;
+  // A sender the provider reports in an unusable form loses only the phone, not the alert.
+  const normalized = typeof from === 'string' ? from.replace(/[\s().-]/g, '') : '';
+  const phone = PHONE_PATTERN.test(normalized) ? normalized : undefined;
   return {
     id: id.toLowerCase(),
     category: category.toLowerCase(),

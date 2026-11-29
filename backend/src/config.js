@@ -93,6 +93,10 @@ export function loadConfig(env = process.env) {
     },
   };
 
+  // The region becomes part of the TTN host name that receives the API key.
+  if (!/^[a-z0-9]{2,12}$/.test(config.ttn.region)) {
+    throw new Error('TTN_REGION debe ser un identificador de clúster de TTN, por ejemplo nam1.');
+  }
   if (config.loraPayloadKey && !/^[0-9a-fA-F]{64}$/.test(config.loraPayloadKey)) {
     throw new Error('LORA_PAYLOAD_KEY debe tener 64 caracteres hexadecimales.');
   }
