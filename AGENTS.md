@@ -6,6 +6,7 @@
 - [Project context](docs/project-context.md): requirements, source documents, scope, and unresolved decisions.
 - [Architecture](docs/architecture.md): navigation, component boundaries, and architecture decisions.
 - [Testing](docs/testing.md): validation commands and device review steps.
+- [Backend](backend/README.md): API contract, payload formats, configuration, and security controls.
 
 ## Implementation conventions
 
@@ -15,4 +16,5 @@
 - Use regular product copy in the interface without prototype/demo labels, as requested. Document the disconnected implementation here and in the project docs. Requests must remain pending until a real transport can provide acknowledgment; do not claim rescue receipt.
 - Maintain Spanish UI copy, accessible labels, scrollable layouts, and usable cancellation/back paths. Avoid adding SafeReport's unrelated authentication/upload screens.
 - Read the architecture decisions and source context before implementing full-system features. Update documentation when a previously proposed contract or service becomes real.
+- The backend in `backend/` is a separate Node.js service with its own `package.json`. Keep the app disconnected from it until the persistent queue and acknowledgment handling are implemented. Run `npm test` in `backend/` after backend changes.
 - Run type checking, lint, and relevant navigation checks after changes. Report native/hardware/field checks separately from browser results.
